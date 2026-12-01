@@ -157,5 +157,5 @@ if __name__ == "__main__":
                                setting, target, model_name, val_strategy=strategy)
                 if ypred is None or tune:
                     ypred = b['model'].predict(xtest)
-                preds_df = save_predictions(test, ypred, setting, target, model_name, val_strategy=strategy)
+                preds_df = save_predictions(test, ypred, setting, target, model_name, val_strategy=strategy, data_path=args.path)
                 compute_and_save_metrics(preds_df, setting, target, model_name, val_strategy=strategy)

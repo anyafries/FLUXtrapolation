@@ -5,7 +5,9 @@ import torch
 
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import RobustScaler
-from utils.utils import setup_logging, get_predictions_path, load_csv, save_csv
+from utils.utils import (
+    setup_logging, get_predictions_path, load_csv, save_csv, attach_qc_mask
+)
 
 logger = setup_logging(__name__)
 
@@ -511,7 +513,7 @@ def get_sequence_split(df, setting, path, target="GPP", validation_split='defaul
 # -----------------------------------------------------------------------
 
 
-def load_predictions(setting, target, model_name, val_strategy):
+def load_predictions(setting, target, model_name, val_strategy, data_path='data'):
     """
     Load predictions file for a given experiment.
 
@@ -528,12 +530,16 @@ def load_predictions(setting, target, model_name, val_strategy):
     df = load_csv(pred_path)
     if df is None:
         raise FileNotFoundError(f"Predictions file not found: {pred_path}")
+    try:  # files saved before qc_mask was stored get it from the site files
+        df = attach_qc_mask(df, data_path)
+    except FileNotFoundError as e:
+        logger.warning(f"Loaded {pred_path} without qc_mask: {e}")
     return df
 
 
-def save_predictions(test, ypred, setting, target, model_name, val_strategy):
+def save_predictions(test, ypred, setting, target, model_name, val_strategy,
+                     data_path='data'):
     """Save predictions DataFrame to CSV."""
-    # TODO: add mask?
     xtest, ytest, envs_test, sites_test, times_test = test
     predictions_df = pd.DataFrame({
         'y_true': ytest.ravel(),
@@ -541,8 +547,8 @@ def save_predictions(test, ypred, setting, target, model_name, val_strategy):
         'env': envs_test,
         'site_id': sites_test,
         'time': times_test,
-        # 'mask': mask,
     })
+    predictions_df = attach_qc_mask(predictions_df, data_path)
 
     pred_path = get_predictions_path(setting, target, model_name, val_strategy)
     save_csv(predictions_df, pred_path)

@@ -2,6 +2,9 @@
 
 import logging
 import os
+from functools import lru_cache
+
+import numpy as np
 import pandas as pd
 
 RESULTS_DIR = 'results'
@@ -75,6 +78,45 @@ def load_csv(path):
     df = pd.read_csv(path)
     logger.info(f"Loaded: {path} ({len(df)} rows)")
     return df
+
+
+# ----------- QC mask for predictions -----------
+
+@lru_cache(maxsize=None)
+def _load_site_qc_mask(site_id, data_path):
+    """Hourly qc_mask of one site as a boolean Series indexed by time."""
+    site = pd.read_csv(os.path.join(data_path, 'sites', f"{site_id}.csv"),
+                       usecols=['time', 'qc_mask'])
+    return pd.Series(site['qc_mask'].astype(bool).values,
+                     index=pd.to_datetime(site['time']))
+
+
+def attach_qc_mask(df, data_path='data'):
+    """
+    Add the hourly `qc_mask` column (True = quality-controlled measurement) to
+    a predictions DataFrame, matched on site_id + time from
+    `<data_path>/sites/<site_id>.csv`. Returns df unchanged if it already has
+    the column. Raises FileNotFoundError if a site file is missing and
+    ValueError if a prediction row has no matching timestamp.
+    """
+    if 'qc_mask' in df.columns:
+        return df
+
+    data_path = os.path.abspath(data_path)
+    times = pd.to_datetime(df['time']).to_numpy()
+    qc_mask = np.zeros(len(df), dtype=bool)
+    for site_id, rows in df.groupby('site_id', sort=False).indices.items():
+        matched = _load_site_qc_mask(site_id, data_path).reindex(times[rows])
+        if matched.isna().any():
+            raise ValueError(
+                f"{int(matched.isna().sum())} prediction rows of site {site_id} "
+                f"have no matching timestamp in the site file")
+        qc_mask[rows] = matched.to_numpy(dtype=bool)
+
+    df = df.copy()
+    df['qc_mask'] = qc_mask
+    return df
+
 
 # ----------- Experiment discovery -----------
 

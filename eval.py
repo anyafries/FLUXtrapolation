@@ -24,7 +24,8 @@ display_names = {
     "TA40": "temperature"
 }
 
-def get_metrics(setting, target, model_name, val_strategy, rerun=False):
+def get_metrics(setting, target, model_name, val_strategy, rerun=False,
+                data_path='data'):
     """Get metrics for an experiment, computing if necessary."""
     # Try loading existing metrics
     if not rerun:
@@ -33,7 +34,8 @@ def get_metrics(setting, target, model_name, val_strategy, rerun=False):
             return metrics_df
 
     # Load predictions
-    predictions_df = load_predictions(setting, target, model_name, val_strategy)
+    predictions_df = load_predictions(setting, target, model_name, val_strategy,
+                                      data_path=data_path)
 
     # Compute and save metrics
     metrics_df = compute_and_save_metrics(predictions_df, setting, target, model_name, val_strategy)
@@ -42,7 +44,7 @@ def get_metrics(setting, target, model_name, val_strategy, rerun=False):
 
 
 def load_all_metrics(settings=None, targets=None, models=None, scales=None, 
-                     val_strategy='mean', rerun=False):
+                     val_strategy='mean', rerun=False, data_path='data'):
     """
     Load or compute metrics for all specified experiments.
 
@@ -75,7 +77,8 @@ def load_all_metrics(settings=None, targets=None, models=None, scales=None,
 
     all_results = []
     for setting, target, model_name, vs in available:
-        metrics_df = get_metrics(setting, target, model_name, vs, rerun=rerun)
+        metrics_df = get_metrics(setting, target, model_name, vs, rerun=rerun,
+                                 data_path=data_path)
         if metrics_df is not None:
             if scales and 'scale' in metrics_df.columns:
                 metrics_df = metrics_df[metrics_df['scale'].isin(scales)]
@@ -96,6 +99,8 @@ if __name__ == "__main__":
         description="Load and compare results from FLUXNET experiments"
     )
     parser.add_argument("--plots_dir", type=str, default='results/plots')
+    parser.add_argument("--path", type=str, default='data',
+                        help="Path to the data directory")
     parser.add_argument("--setting", type=str, default=None,
                         help="Filter by setting (e.g., 'spatial-easy40')")
     parser.add_argument("--target", type=str, default=None,
@@ -130,6 +135,7 @@ if __name__ == "__main__":
         scales=scales,
         val_strategy=args.val_strategy,
         rerun=args.rerun,
+        data_path=args.path,
     )
     results = results[results['setting'].isin(display_names.keys())]  
     results['scale'] = results['scale'].replace({'spatial': 'site-mean'})

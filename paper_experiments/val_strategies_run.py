@@ -133,5 +133,5 @@ if __name__ == "__main__":
                     save_best_params(b['params'], save_setting_name, target, model_name,
                                      val_strategy=strategy, val_score=b['score'])
                     ypred = b['model'].predict(xtest)
-                    preds_df = save_predictions(test, ypred, save_setting_name, target, model_name, val_strategy=strategy)
+                    preds_df = save_predictions(test, ypred, save_setting_name, target, model_name, val_strategy=strategy, data_path=args.path)
                     compute_and_save_metrics(preds_df, save_setting_name, target, model_name, val_strategy=strategy)

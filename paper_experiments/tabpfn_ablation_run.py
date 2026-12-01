@@ -298,7 +298,8 @@ if __name__ == "__main__":
             save_best_params(params, setting, target, name,
                              val_strategy=VAL_STRATEGY, val_score=None)
             preds_df = save_predictions(test, ypred, setting, target, name,
-                                        val_strategy=VAL_STRATEGY)
+                                        val_strategy=VAL_STRATEGY,
+                                        data_path=args.path)
             compute_and_save_metrics(preds_df, setting, target, name,
                                      val_strategy=VAL_STRATEGY)
             log_runtime({
