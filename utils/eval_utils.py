@@ -181,7 +181,7 @@ def compute_metrics(predictions_df, model_name, setting, target, scales=None, me
     
     scales = scales or list(AGGREGATIONS.keys())
     metrics = metrics or DEFAULT_METRICS
-    multi_year_scales = {'seasonal', 'iav', 'anom'}
+    multi_year_scales = {'seasonal', 'iav', 'anom', 'spatial'}
     
     all_results = []
 
@@ -195,7 +195,7 @@ def compute_metrics(predictions_df, model_name, setting, target, scales=None, me
             if scale not in AGGREGATIONS:
                 raise ValueError(f"Unknown scale: {scale}. Available: {list(AGGREGATIONS.keys())}")
                 
-            agg_df = AGGREGATIONS[scale](df_scale)
+            agg_df = AGGREGATIONS[scale](df_scale, mask='qc_mask')
 
             # 2. Group by environment and compute metrics
             scale_results = []
