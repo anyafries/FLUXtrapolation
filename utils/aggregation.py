@@ -27,6 +27,10 @@ def _apply_mask(df, mask):
     df = df.copy()
     if mask is None:
         df['valid'] = True
+    elif isinstance(mask, str):
+        if mask not in df.columns:
+            raise ValueError(f"Mask column '{mask}' not found in DataFrame.")
+        df['valid'] = df[mask].astype(bool)
     else:
         df['valid'] = mask
     return df
@@ -34,12 +38,12 @@ def _apply_mask(df, mask):
 
 def _ensure_daily(df, mask, min_contribution_hour_to_day=12):
     """Helper to convert hourly data to daily before coarser aggregations."""
-    df_daily = aggregate_daily(df, mask=mask, min_contribution=min_contribution_hour_to_day)
+    df_daily = aggregate_daily(df, mask=mask, min_contribution=min_contribution_hour_to_day,
+                               return_valid_mask=True)
     # Create a new mask based on valid aggregated daily values
     assert sum(df_daily['y_pred'].isna()) == 0, \
         "Unexpected NaNs in y_pred after daily aggregation"
-    new_mask = df_daily['y_true'].notna() & df_daily['y_pred'].notna()
-    return df_daily, new_mask
+    return df_daily, 'valid'
 
 
 def _agg_with_threshold(df, groupby_cols, min_contribution, method='mean',
@@ -47,7 +51,9 @@ def _agg_with_threshold(df, groupby_cols, min_contribution, method='mean',
     """
     Aggregate y_true/y_pred with validity threshold.
     """
-    agg_func = method if method in ['mean', 'median'] else 'mean'
+    if method not in ['mean', 'median']:
+        raise ValueError(f"Unknown aggregation method: {method}. Use 'mean' or 'median'.")
+    agg_func = method
     
     if min_contribution < 1:
         if early_masking:
@@ -70,10 +76,9 @@ def _agg_with_threshold(df, groupby_cols, min_contribution, method='mean',
         
         # Compute fraction of valid data (weighted by abs value)
         frac_true = result['_valid_abs_sum_true'] / result['_abs_sum_true'].replace(0, np.nan)
-        frac_pred = result['_valid_abs_sum_pred'] / result['_abs_sum_pred'].replace(0, np.nan)
 
         # Apply threshold filtering
-        result.loc[frac_true < min_contribution, 'y_true'] = np.nan
+        result['valid'] = frac_true >= min_contribution
         
     else:
         if early_masking:
@@ -92,10 +97,10 @@ def _agg_with_threshold(df, groupby_cols, min_contribution, method='mean',
         )
         
         # Apply threshold filtering
-        result.loc[result['_n_valid'] < min_contribution, 'y_true'] = np.nan
+        result['valid'] = result['_n_valid'] >= min_contribution
         
     # Return just the target columns cleanly
-    return result[['y_true', 'y_pred']].reset_index()
+    return result[['y_true', 'y_pred', 'valid']].reset_index()
 
 
 # =============================================================================
@@ -108,7 +113,7 @@ def aggregate_hourly(df, mask=None):
     return df[df['valid']].drop(columns=['valid']).copy()
 
 
-def aggregate_daily(df, mask=None, min_contribution=12):
+def aggregate_daily(df, mask=None, min_contribution=12, return_valid_mask=False):
     """Aggregate hourly data to daily means, or return as-is if already daily."""
     df = _apply_mask(df, mask)
     df = df.copy()
@@ -116,11 +121,17 @@ def aggregate_daily(df, mask=None, min_contribution=12):
     
     # Check if already daily (max 1 entry per env per date)
     if df.empty or df.groupby(['env', df['time'].dt.floor('D')]).size().max() <= 1:
+        if return_valid_mask:
+            return df
         return df[df['valid']].drop(columns=['valid']).copy()
         
     df['_date'] = df['time'].dt.floor('D')
     result = _agg_with_threshold(df, ['env', '_date'], min_contribution)
-    return result.rename(columns={'_date': 'time'})
+    result = result.rename(columns={'_date': 'time'})
+    if return_valid_mask:
+        return result
+    else:
+        return result[result['valid']].drop(columns=['valid']).copy()
 
 
 def aggregate_weekly(df, mask=None, min_contribution=4, 
@@ -145,7 +156,7 @@ def aggregate_weekly(df, mask=None, min_contribution=4,
 
     result = _agg_with_threshold(df, ['env', '_week'], min_contribution)
     result['time'] = result['_week'].dt.start_time + pd.Timedelta(days=3)  # Mid-week
-    return result.drop(columns=['_week'])
+    return result[result['valid']].drop(columns=['valid', '_week']).copy()
 
 
 def aggregate_monthly(df, mask=None, min_contribution=15, 
@@ -170,7 +181,7 @@ def aggregate_monthly(df, mask=None, min_contribution=15,
 
     result = _agg_with_threshold(df, ['env', '_month'], min_contribution)
     result['time'] = result['_month'].dt.start_time + pd.Timedelta(days=14)  # Mid-month
-    return result.drop(columns=['_month'])
+    return result[result['valid']].drop(columns=['_month', 'valid']).copy()
 
 
 def aggregate_yearly(df, mask=None, min_contribution=183, 
@@ -217,14 +228,11 @@ def compute_msc(df, mask=None, min_contribution=2,
         min_contribution: Min years per DOY or fraction
         min_contribution_hour_to_day: Minimum fraction or count of valid hours
         method: 'mean' or 'median'
-        return_long: If True, expand MSC to original time series length
         return_outlier_mask: If True, also return outlier detection results
         z_outlier: Threshold for outliers (default: 3 for mean, 1.5 for median)
         test_direction: -1 (low only), 0 (both), 1 (high only)
 
     Returns:
-        If return_long=False: DataFrame with one row per (env, doy)
-        If return_long=True: DataFrame with MSC values at original timestamps
         If return_outlier_mask=True: tuple of (msc, outlier_mask, lower_thresh, upper_thresh)
     """
     df, mask = _ensure_daily(df, mask, min_contribution_hour_to_day)
@@ -233,29 +241,15 @@ def compute_msc(df, mask=None, min_contribution=2,
     
     df['time'] = pd.to_datetime(df['time'])
     df['doy'] = df['time'].dt.dayofyear
-    df['year'] = df['time'].dt.year
 
     if return_outlier_mask:
         raise DeprecationWarning("Outlier detection is not yet implemented in this function.")
 
-    agg_func = method if method in ['mean', 'median'] else 'mean'
-
     # Compute MSC per (env, doy)
     msc = _agg_with_threshold(df, ['env', 'doy'], min_contribution, 
-                              method=agg_func, early_masking=True)
+                              method=method, early_masking=True)
 
-    # if return_long:
-    #     # Expand MSC to original time series length
-    #     msc_long = df[['env', 'time', 'doy']].merge(
-    #         msc[['env', 'doy', 'y_true', 'y_pred']],
-    #         on=['env', 'doy'],
-    #         how='left'
-    #     )
-    #     msc_long = msc_long[['env', 'time', 'y_true', 'y_pred']]
-
-    #     return msc_long
-
-    return msc
+    return msc[msc['valid']].drop(columns=['valid']).copy()
 
 
 # =============================================================================
@@ -282,7 +276,7 @@ def aggregate_seasonal(df, mask=None, min_contribution=2,
     """
     df, mask = _ensure_daily(df, mask, min_contribution_hour_to_day)
     return compute_msc(df, mask=mask, min_contribution=min_contribution,
-                       method=method)
+                       method=method).drop(columns=['doy']).reset_index()
 
 
 def aggregate_anomaly(df, mask=None, min_contribution=2, 
@@ -312,25 +306,24 @@ def aggregate_anomaly(df, mask=None, min_contribution=2,
     df['doy'] = df['time'].dt.dayofyear
     df['year'] = df['time'].dt.year
 
-    df['time'] = pd.to_datetime(df['time'])
-    df['doy'] = df['time'].dt.dayofyear
-
     # Compute MSC
-    msc = compute_msc(df, mask=None, min_contribution=min_contribution,
+    msc = compute_msc(df, mask=mask, min_contribution=min_contribution,
                       method=method)
     msc = msc.rename(columns={'y_true': 'msc_true', 'y_pred': 'msc_pred'})
 
     # Merge and compute anomalies
     result = df.merge(msc[['env', 'doy', 'msc_true', 'msc_pred']], 
-                      on=['env', 'doy'], how='left')
+                      on=['env', 'doy'], how='inner')
     result['y_true'] = result['y_true'] - result['msc_true']
     result['y_pred'] = result['y_pred'] - result['msc_pred']
 
+    # only keep valid rows
+    result = result[result['valid']]
     return result[['env', 'time', 'y_true', 'y_pred']]
 
 
 def aggregate_iav(df, mask=None, min_contribution=183,
-                  min_contribution_hour_to_day=12):
+                  min_contribution_hour_to_day=12, min_number_of_years=3):
     """
     Compute inter-annual variability (IAV).
 
@@ -349,6 +342,8 @@ def aggregate_iav(df, mask=None, min_contribution=183,
 
     # First aggregate to yearly
     yearly = aggregate_yearly(df, mask=mask, min_contribution=min_contribution)
+    yearly = yearly[yearly['valid']].drop(columns=['valid']).copy()
+    yearly = yearly[yearly.groupby('env')['y_true'].transform('size') >= min_number_of_years].copy()
 
     # Compute site means
     site_means = yearly.groupby('env')[['y_true', 'y_pred']].transform('mean')
@@ -360,7 +355,8 @@ def aggregate_iav(df, mask=None, min_contribution=183,
     return yearly
 
 
-def aggregate_spatial(df, mask=None):
+def aggregate_spatial(df, mask=None, min_contribution_day_to_year=183,
+                  min_contribution_hour_to_day=12):
     """
     Compute spatial (site) means.
 
@@ -374,8 +370,9 @@ def aggregate_spatial(df, mask=None):
     Returns:
         DataFrame with one row per timestamp, containing the spatial mean values
     """
-    df, mask = _ensure_daily(df, mask)
-    yearly = aggregate_yearly(df, mask=mask, min_contribution=1)
+    df, mask = _ensure_daily(df, mask, min_contribution_hour_to_day)
+    yearly = aggregate_yearly(df, mask, min_contribution_day_to_year)
+    yearly = yearly[yearly['valid']].drop(columns=['valid']).copy()
     yearly = yearly.groupby('env').mean().reset_index()
     return yearly
 
