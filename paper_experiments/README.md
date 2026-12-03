@@ -54,7 +54,7 @@ python paper_experiments/distribution_distances/analyze.py
 Plots RMSE against temporal scale, one panel per extrapolation scenario and one colour per model. Error bars are percentile CIs from a nonparametric bootstrap over the held-out sites (resample sites with replacement, recompute the aggregate).
 
 ```bash
-python paper_experiments/scale_rmse_bootstrap_plots.py --target all
+python paper_experiments/scale_rmse_bootstrap_plot.py --target all
 ```
 
 Useful flags: `--n_boot` (resamples, default 1000), `--ci` (default 95), `--val_strategy` (default `mean`).
