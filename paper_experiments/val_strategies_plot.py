@@ -29,6 +29,13 @@ VAL_SPLITS = {
 }
 
 
+def drop_tabpfn_ablations(df):
+    """Drop TabPFN ablation configurations (e.g. tabpfn-v2.6-ctx30k), keeping
+    the benchmark versions (tabpfn-v2.5, -v2.6, -v3, -v3-ood)."""
+    is_ablation = df['model'].str.match(r'tabpfn-.*-(ctx\d+k|n\d+)')
+    return df[~is_ablation]
+
+
 def plot_val_comparison(data, x_col, x_order, title_suffix, filename_suffix):
     os.makedirs(PLOTS_DIR, exist_ok=True)
     for target in data['target'].unique():
@@ -84,7 +91,7 @@ if __name__ == '__main__':
                               scales=RAW_SCALES)
         df['val_strategy'] = vs
         dfs.append(df)
-    data1 = pd.concat(dfs, ignore_index=True)
+    data1 = drop_tabpfn_ablations(pd.concat(dfs, ignore_index=True))
     data1['scale'] = data1['scale'].replace({'spatial': 'site-mean'})
 
     plot_val_comparison(
@@ -106,7 +113,7 @@ if __name__ == '__main__':
             continue
         df['val_split'] = split_name
         dfs.append(df)
-    data2 = pd.concat(dfs, ignore_index=True)
+    data2 = drop_tabpfn_ablations(pd.concat(dfs, ignore_index=True))
     data2['scale'] = data2['scale'].replace({'spatial': 'site-mean'})
 
     plot_val_comparison(
